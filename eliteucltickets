@@ -1,0 +1,599 @@
+‎Server/
+‎
+‎// public/js/admin.js
+‎// Admin UI logic for login, tickets, orders, and payment settings
+‎(async function(){
+‎  const loginBox = document.getElementById('loginBox');
+‎  const loginForm = document.getElementById('loginForm');
+‎  const dashboard = document.getElementById('dashboard');
+‎  const logoutBtn = document.getElementById('logoutBtn');
+‎
+‎  const reloadTicketsBtn = document.getElementById('reloadTickets');
+‎  const ticketList = document.getElementById('ticketList');
+‎  const newTicketBtn = document.getElementById('newTicketBtn');
+‎  const ticketForm = document.getElementById('ticketForm');
+‎  const ticketFormTitle = document.getElementById('ticketFormTitle');
+‎  const saveTicketBtn = document.getElementById('saveTicketBtn');
+‎  const cancelTicketBtn = document.getElementById('cancelTicketBtn');
+‎
+‎  const tf_tier = document.getElementById('tf_tier');
+‎  const tf_price = document.getElementById('tf_price');
+‎  const tf_image = document.getElementById('tf_image');
+‎  const tf_desc = document.getElementById('tf_desc');
+‎  const tf_perks = document.getElementById('tf_perks');
+‎  const tf_available = document.getElementById('tf_available');
+‎  const tf_highlight = document.getElementById('tf_highlight');
+‎
+‎  const loadOrdersBtn = document.getElementById('loadOrders');
+‎  const ordersList = document.getElementById('ordersList');
+‎
+‎  const paypalClientIdEl = document.getElementById('paypalClientId');
+‎  const stripeKeyEl = document.getElementById('stripeKey');
+‎  const adyenKeyEl = document.getElementById('adyenKey');
+‎  const trustWalletEl = document.getElementById('trustWallet');
+‎  const enabledSelect = document.getElementById('enabledSelect');
+‎  const savePaymentsBtn = document.getElementById('savePayments');
+‎
+‎  const statsLine = document.getElementById('statsLine');
+‎
+‎  let token = localStorage.getItem('elite_token') || null;
+‎  let editingTier = null;
+‎
+‎  function showDashboard(){
+‎    loginBox.classList.add('hidden');
+‎    dashboard.classList.remove('hidden');
+‎  }
+‎  function showLogin(){
+‎    loginBox.classList.remove('hidden');
+‎    dashboard.classList.add('hidden');
+‎  }
+‎
+‎  // if token exists attempt to fetch tickets to validate
+‎  if(token){
+‎    const ok = await fetch('/admin/tickets', { headers: { Authorization: 'Bearer '+token }});
+‎    if(ok.ok) showDashboard();
+‎    else { token = null; localStorage.removeItem('elite_token'); showLogin(); }
+‎  }
+‎
+‎  // LOGIN
+‎  loginForm.addEventListener('submit', async (e)=>{
+‎    e.preventDefault();
+‎    const data = Object.fromEntries(new FormData(e.target).entries());
+‎    const res = await fetch('/admin/login', { method:'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(data) });
+‎    const json = await res.json();
+‎    if(json.token){
+‎      token = json.token;
+‎      localStorage.setItem('elite_token', token);
+‎      showDashboard();
+‎      loadTickets();
+‎      loadPaymentSettings();
+‎      updateStats();
+‎    } else {
+‎      alert(json.error || "Login failed");
+‎    }
+‎  });
+‎
+‎  logoutBtn.addEventListener('click', ()=>{
+‎    token = null;
+‎    localStorage.removeItem('elite_token');
+‎    showLogin();
+‎  });
+‎
+‎  // TICKETS
+‎  async function loadTickets(){
+‎    ticketList.innerHTML = "Loading...";
+‎    const res = await fetch('/api/tickets');
+‎    const list = await res.json();
+‎    if(!Array.isArray(list)) { ticketList.innerHTML = "Error loading tickets"; return; }
+‎    const html = list.map(t => `
+‎      <div style="border:1px solid #e6eef7;padding:10px;margin-bottom:8px;border-radius:8px;display:flex;justify-content:space-between;align-items:center">
+‎        <div>
+‎          <strong>${t.tier}</strong> — $${t.price.toLocaleString()} <br/>
+‎          <small>${t.description || ''}</small><br/>
+‎          <small>Available: ${t.available}</small>
+‎        </div>
+‎        <div style="display:flex;gap:8px">
+‎          <button class="btn-sm" data-tier="${t.tier}" data-action="edit">Edit</button>
+‎          <button class="btn-sm danger" data-tier="${t.tier}" data-action="delete">Delete</button>
+‎        </div>
+‎      </div>
+‎    `).join('');
+‎    ticketList.innerHTML = html;
+‎
+‎    // attach events
+‎    ticketList.querySelectorAll('button').forEach(btn=>{
+‎      btn.addEventListener('click', async (e)=>{
+‎        const tier = btn.dataset.tier;
+‎        const action = btn.dataset.action;
+‎        if(action === 'edit'){
+‎          // load ticket data into form
+‎          const tRes = await fetch('/api/tickets');
+‎          const arr = await tRes.json();
+‎          const t = arr.find(x => x.tier === tier);
+‎          if(!t) return alert('Ticket not found');
+‎          editingTier = tier;
+‎          ticketFormTitle.innerText = `Edit ${tier}`;
+‎          tf_tier.value = t.tier;
+‎          tf_price.value = t.price;
+‎          tf_image.value = t.image || '';
+‎          tf_desc.value = t.description || '';
+‎          tf_perks.value = (t.perks || []).join(', ');
+‎          tf_available.value = t.available || 0;
+‎          tf_highlight.checked = !!t.highlight;
+‎          ticketForm.classList.remove('hidden');
+‎          window.scrollTo({top:ticketForm.offsetTop-20, behavior:'smooth'});
+‎        } else if(action === 'delete'){
+‎          if(!confirm(`Delete ticket ${tier}? This will remove it from the site.`)) return;
+‎          // call admin API to remove (we implement as setting available=0 or removing)
+‎          if(!token) return alert('Not authorized');
+‎          const delRes = await fetch('/admin/ticket', {
+‎            method: 'POST',
+‎            headers: { 'Content-Type':'application/json', Authorization: 'Bearer '+token },
+‎            body: JSON.stringify({ tier, price:0, perks:[], highlight:false, image:'', description:'Removed', available:0 })
+‎          });
+‎          const dj = await delRes.json();
+‎          if(dj.success) { alert('Ticket removed (updated)'); loadTickets(); }
+‎          else alert('Failed to remove');
+‎        }
+‎      });
+‎    });
+‎  }
+‎  reloadTicketsBtn.addEventListener('click', loadTickets);
+‎  newTicketBtn.addEventListener('click', ()=>{
+‎    editingTier = null;
+‎    ticketFormTitle.innerText = 'Create Ticket';
+‎    tf_tier.value = ''; tf_price.value = ''; tf_image.value = ''; tf_desc.value = ''; tf_perks.value=''; tf_available.value='9999'; tf_highlight.checked=false;
+‎    ticketForm.classList.remove('hidden');
+‎  });
+‎
+‎  cancelTicketBtn.addEventListener('click', ()=>{ ticketForm.classList.add('hidden'); });
+‎
+‎  saveTicketBtn.addEventListener('click', async ()=>{
+‎    if(!token) return alert('Not authorized');
+‎    const body = {
+‎      tier: tf_tier.value.trim(),
+‎      price: Number(tf_price.value || 0),
+‎      perks: (tf_perks.value || "").split(",").map(s=>s.trim()).filter(Boolean),
+‎      highlight: !!tf_highlight.checked,
+‎      image: tf_image.value.trim(),
+‎      description: tf_desc.value.trim(),
+‎      available: Number(tf_available.value || 0)
+‎    };
+‎    if(!body.tier || !body.price) return alert('Tier and price required');
+‎    const res = await fetch('/admin/ticket', {
+‎      method: 'POST',
+‎      headers: {'Content-Type':'application/json', Authorization:'Bearer '+token},
+‎      body: JSON.stringify(body)
+‎    });
+‎    const j = await res.json();
+‎    if(j.success){ alert('Saved'); ticketForm.classList.add('hidden'); loadTickets(); }
+‎    else alert('Save failed');
+‎  });
+‎
+‎  // ORDERS
+‎  loadOrdersBtn.addEventListener('click', async ()=>{
+‎    if(!token) return alert('Not authorized');
+‎    ordersList.innerHTML = 'Loading...';
+‎    const res = await fetch('/admin/orders', { headers: { Authorization: 'Bearer '+token }});
+‎    const orders = await res.json();
+‎    if(!Array.isArray(orders)) { ordersList.innerHTML = 'Failed to load orders'; return;}
+‎    const html = orders.map(o=>`
+‎      <div style="border:1px solid #e6eef7;padding:10px;margin-bottom:8px;border-radius:8px;">
+‎        <div style="display:flex;justify-content:space-between;align-items:center">
+‎          <div>
+‎            <strong>${o.tier}</strong> — $${o.price} — <small>${new Date(o.createdAt).toLocaleString()}</small><br/>
+‎            <small>${o.email}</small><br/>
+‎            <small>Status: <em>${o.status}</em> | Companion: ${o.companionDiscountApplied ? 'Yes' : 'No'}</small>
+‎          </div>
+‎          <div style="display:flex;flex-direction:column;gap:6px">
+‎            <select data-id="${o._id}" class="input status-select">
+‎              <option ${o.status==='pending'?'selected':''} value="pending">pending</option>
+‎              <option ${o.status==='paid'?'selected':''} value="paid">paid</option>
+‎              <option ${o.status==='refunded'?'selected':''} value="refunded">refunded</option>
+‎            </select>
+‎            <button class="btn-sm" data-id="${o._id}" data-action="update">Update</button>
+‎          </div>
+‎        </div>
+‎      </div>
+‎    `).join('');
+‎    ordersList.innerHTML = html;
+‎
+‎    // attach update buttons
+‎    ordersList.querySelectorAll('button[data-action="update"]').forEach(b=>{
+‎      b.addEventListener('click', async (ev)=>{
+‎        const id = b.dataset.id;
+‎        const sel = ordersList.querySelector(`select[data-id="${id}"]`);
+‎        const status = sel.value;
+‎        const res = await fetch(`/admin/orders/${id}/status`, {
+‎          method: 'POST',
+‎          headers: {'Content-Type':'application/json', Authorization:'Bearer '+token},
+‎          body: JSON.stringify({ status })
+‎        });
+‎        const j = await res.json();
+‎        if(j.success) { alert('Order updated'); loadOrdersBtn.click(); updateStats(); }
+‎        else alert('Failed to update order');
+‎      });
+‎    });
+‎
+‎  });
+‎
+‎  // PAYMENT SETTINGS
+‎  async function loadPaymentSettings(){
+‎    if(!token) return;
+‎    const res = await fetch('/admin/payments', { headers: { Authorization: 'Bearer '+token }});
+‎    if(!res.ok) return;
+‎    const j = await res.json();
+‎    paypalClientIdEl.value = j.paypalClientId || '';
+‎    stripeKeyEl.value = j.stripeSecretKey || '';
+‎    adyenKeyEl.value = j.adyenApiKey || '';
+‎    trustWalletEl.value = j.trustWalletAddress || '';
+‎  }
+‎  savePaymentsBtn.addEventListener('click', async ()=>{
+‎    if(!token) return alert('Not authorized');
+‎    let enabled = undefined;
+‎    try { enabled = JSON.parse(enabledSelect.value); } catch(e){}
+‎    const body = {
+‎      paypalClientId: paypalClientIdEl.value.trim(),
+‎      stripeSecretKey: stripeKeyEl.value.trim(),
+‎      adyenApiKey: adyenKeyEl.value.trim(),
+‎      trustWalletAddress: trustWalletEl.value.trim(),
+‎      enabled
+‎    };
+‎    const res = await fetch('/admin/payments', {
+‎      method: 'POST',
+‎      headers: {'Content-Type':'application/json', Authorization:'Bearer '+token},
+‎      body: JSON.stringify(body)
+‎    });
+‎    const j = await res.json();
+‎    if(j.success) alert('Payment settings updated (saved in DB). For live, update Render env too.');
+‎    else alert('Failed to save settings');
+‎  });
+‎
+‎  // small stats function
+‎  async function updateStats(){
+‎    if(!token) return;
+‎    const ordersRes = await fetch('/admin/orders', { headers: { Authorization: 'Bearer '+token }});
+‎    const orders = await ordersRes.json();
+‎    const total = Array.isArray(orders) ? orders.reduce((s,o)=>s+(o.price||0),0) : 0;
+‎    const count = Array.isArray(orders) ? orders.length : 0;
+‎    statsLine.innerText = `Orders: ${count} • Total sales (approx): $${total.toLocaleString()}`;
+‎  }
+‎
+‎  // initial load when dashboard visible
+‎  window.loadTickets = loadTickets; // expose for console
+‎  window.loadPaymentSettings = loadPaymentSettings;
+‎
+‎  // If admin already logged in, auto load
+‎  if(token){
+‎    loadTickets();
+‎    loadPaymentSettings();
+‎    updateStats();
+‎  }
+‎})();
+‎
+‎Package/
+‎
+‎
+‎{
+‎  "name": "elite-match-ticket",
+‎  "version": "1.0.0",
+‎  "description": "Elite Match Ticket - Champions League Final 2026",
+‎  "main": "server.js",
+‎  "type": "module",
+‎  "scripts": {
+‎    "start": "node server.js",
+‎    "dev": "nodemon server.js",
+‎    "seed": "node seed.js"
+‎  },
+‎  "engines": {
+‎    "node": ">=20"
+‎  },
+‎  "dependencies": {
+‎    "bcrypt": "^5.1.0",
+‎    "cors": "^2.8.5",
+‎    "dotenv": "^16.4.5",
+‎    "ejs": "^3.1.9",
+‎    "express": "^4.18.2",
+‎    "jsonwebtoken": "^9.0.0",
+‎    "mongoose": "^8.5.0",
+‎    "nodemailer": "^6.9.4"
+‎  },
+‎  "devDependencies": {
+‎    "nodemon": "^3.0.2"
+‎  }
+‎}
+‎
+‎Env
+‎
+‎PORT=5000
+‎MONGO_URI=your_mongodb_uri_here
+‎ADMIN_EMAIL=elitematchticket@gmail.com
+‎ADMIN_PASSWORD=your_admin_password_here Smoke001$
+‎JWT_SECRET=change_this_long_secret
+‎PAYPAL_CLIENT_ID=your_paypal_client_id
+‎STRIPE_SECRET_KEY=your_stripe_secret
+‎ADYEN_API_KEY=your_adyen_api_key
+‎TRUST_WALLET_ADDRESS=your_trust_wallet_address
+‎EMAIL_USER=elitematchticket@gmail.com
+‎EMAIL_PASS=your_gmail_app_password_or_app_password
+‎BASE_URL=https://your-render-app.onrender.com
+‎
+‎Public/
+‎
+‎Index/
+‎<!DOCTYPE html>
+‎<html lang="en">
+‎<head>
+‎  <meta charset="UTF-8" />
+‎  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+‎  <title>Elite Match Ticket – UEFA Champions League Final 2026</title>
+‎  <link rel="stylesheet" href="style.css" />
+‎</head>
+‎<body>
+‎  <header>
+‎    <div class="logo">Elite Match Ticket</div>
+‎    <nav>
+‎      <a href="#tickets">Tickets</a>
+‎      <a href="exclusive.html" class="highlight">Exclusive Access</a>
+‎      <a href="#contact">Contact</a>
+‎    </nav>
+‎  </header>
+‎
+‎  <section class="hero">
+‎    <h1>Champions League Final 2026 – Budapest, Hungary</h1>
+‎    <p>Secure your seat for football’s grandest night.</p>
+‎    <button class="cta" onclick="window.location.href='#tickets'">Explore Tickets</button>
+‎  </section>
+‎
+‎  <section id="tickets" class="tickets">
+‎    <h2>Ticket Tiers</h2>
+‎    <div class="ticket-grid">
+‎      <div class="ticket-card">
+‎        <h3>Standing</h3>
+‎        <p>$150 – $300</p>
+‎        <p>Standard seating in the stands.</p>
+‎        <button>Buy Now</button>
+‎      </div>
+‎      <div class="ticket-card">
+‎        <h3>VIP</h3>
+‎        <p>$750</p>
+‎        <p>Premium view and stadium lounge access.</p>
+‎        <button>Buy Now</button>
+‎      </div>
+‎      <div class="ticket-card">
+‎        <h3>Hospitality</h3>
+‎        <p>$12 000</p>
+‎        <p>Flight tickets, meals, drinks and front-row experience.</p>
+‎        <button>Buy Now</button>
+‎      </div>
+‎    </div>
+‎
+‎    <div class="exclusive-banner">
+‎      <h2>🔥 Elite & Immortal Experiences 🔥</h2>
+‎      <p>Private jets, 5-star hotels, exclusive trophy access and more.</p>
+‎      <a href="exclusive.html" class="exclusive-btn">View Exclusive Packages</a>
+‎    </div>
+‎  </section>
+‎
+‎  <section id="countdown" class="countdown">
+‎    <h2>Countdown to Final Kick-Off</h2>
+‎    <div id="timer"></div>
+‎  </section>
+‎
+‎  <footer id="contact">
+‎    <p>© 2026 Elite Match Ticket | All Rights Reserved</p>
+‎    <p>Contact us: elitematchticket@gmail.com</p>
+‎  </footer>
+‎
+‎  <script src="js/countdown.js"></script>
+‎</body>
+‎</html>
+‎
+‎Exclusive/
+‎
+‎<!DOCTYPE html>
+‎<html lang="en">
+‎<head>
+‎    <meta charset="UTF-8">
+‎    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+‎    <title>Exclusive UCL Tickets</title>
+‎    <link rel="stylesheet" href="style.css">
+‎</head>
+‎
+‎<body>
+‎
+‎    <header>
+‎        <h1>Exclusive VIP & Premium Tickets</h1>
+‎        <p>Experience the Champions League like never before.</p>
+‎    </header>
+‎
+‎    <section class="ticket-list">
+‎        <div class="ticket-card">
+‎            <h3>VIP Hospitality</h3>
+‎            <p>✔ Private Lounge  
+‎               ✔ 3-Course Meal  
+‎               ✔ VIP Entrance  
+‎               ✔ Pitch View</p>
+‎            <a href="/checkout" class="ticket-btn">Buy Now</a>
+‎        </div>
+‎
+‎        <div class="ticket-card">
+‎            <h3>Premium Seats</h3>
+‎            <p>✔ Lower Tier  
+‎               ✔ Great View  
+‎               ✔ Fast Track Entry</p>
+‎            <a href="/checkout" class="ticket-btn">Buy Now</a>
+‎        </div>
+‎
+‎        <div class="ticket-card">
+‎            <h3>Standard Seats</h3>
+‎            <p>✔ Upper/Lower Tier  
+‎               ✔ Great Atmosphere</p>
+‎            <a href="/checkout" class="ticket-btn">Buy Now</a>
+‎        </div>
+‎    </section>
+‎
+‎    <footer>
+‎        <p>© 2025 EliteUCLTickets. All Rights Reserved.</p>
+‎    </footer>
+‎
+‎</body>
+‎</html>
+‎
+‎
+‎Stlye cc/
+‎
+‎body {
+‎    margin: 0;
+‎    font-family: Arial, sans-serif;
+‎    background: #0b0b0d;
+‎    color: white;
+‎    text-align: center;
+‎}
+‎
+‎header {
+‎    padding: 40px 20px;
+‎    background: #13131a;
+‎}
+‎
+‎.ticket-btn {
+‎    display: inline-block;
+‎    padding: 12px 22px;
+‎    margin: 20px 0;
+‎    background: #005eff;
+‎    color: white;
+‎    border-radius: 6px;
+‎    text-decoration: none;
+‎}
+‎
+‎.ticket-list {
+‎    display: flex;
+‎    flex-direction: column;
+‎    gap: 20px;
+‎    padding: 20px;
+‎}
+‎
+‎.ticket-card {
+‎    background: #1b1b22;
+‎    padding: 20px;
+‎    border-radius: 8px;
+‎    border: 1px solid #333;
+‎}
+‎
+‎
+‎JS/
+‎
+‎
+‎// public/js/admin.js
+‎// Admin UI logic for login, tickets, orders, and payment settings
+‎(async function(){
+‎  const loginBox = document.getElementById('loginBox');
+‎  const loginForm = document.getElementById('loginForm');
+‎  const dashboard = document.getElementById('dashboard');
+‎  const logoutBtn = document.getElementById('logoutBtn');
+‎
+‎  const reloadTicketsBtn = document.getElementById('reloadTickets');
+‎  const ticketList = document.getElementById('ticketList');
+‎  const newTicketBtn = document.getElementById('newTicketBtn');
+‎  const ticketForm = document.getElementById('ticketForm');
+‎  const ticketFormTitle = document.getElementById('ticketFormTitle');
+‎  const saveTicketBtn = document.getElementById('saveTicketBtn');
+‎  const cancelTicketBtn = document.getElementById('cancelTicketBtn');
+‎
+‎  const tf_tier = document.getElementById('tf_tier');
+‎  const tf_price = document.getElementById('tf_price');
+‎  const tf_image = document.getElementById('tf_image');
+‎  const tf_desc = document.getElementById('tf_desc');
+‎  const tf_perks = document.getElementById('tf_perks');
+‎  const tf_available = document.getElementById('tf_available');
+‎  const tf_highlight = document.getElementById('tf_highlight');
+‎
+‎  const loadOrdersBtn = document.getElementById('loadOrders');
+‎  const ordersList = document.getElementById('ordersList');
+‎
+‎  const paypalClientIdEl = document.getElementById('paypalClientId');
+‎  const stripeKeyEl = document.getElementById('stripeKey');
+‎  const adyenKeyEl = document.getElementById('adyenKey');
+‎  const trustWalletEl = document.getElementById('trustWallet');
+‎  const enabledSelect = document.getElementById('enabledSelect');
+‎  const savePaymentsBtn = document.getElementById('savePayments');
+‎
+‎  const statsLine = document.getElementById('statsLine');
+‎
+‎  let token = localStorage.getItem('elite_token') || null;
+‎  let editingTier = null;
+‎
+‎  function showDashboard(){
+‎    loginBox.classList.add('hidden');
+‎    dashboard.classList.remove('hidden');
+‎  }
+‎  function showLogin(){
+‎    loginBox.classList.remove('hidden');
+‎    dashboard.classList.add('hidden');
+‎  }
+‎
+‎  // if token exists attempt to fetch tickets to validate
+‎  if(token){
+‎    const ok = await fetch('/admin/tickets', { headers: { Authorization: 'Bearer '+token }});
+‎    if(ok.ok) showDashboard();
+‎    else { token = null; localStorage.removeItem('elite_token'); showLogin(); }
+‎  }
+‎
+‎  // LOGIN
+‎  loginForm.addEventListener('submit', async (e)=>{
+‎    e.preventDefault();
+‎    const data = Object.fromEntries(new FormData(e.target).entries());
+‎    const res = await fetch('/admin/login', { method:'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(data) });
+‎    const json = await res.json();
+‎    if(json.token){
+‎      token = json.token;
+‎      localStorage.setItem('elite_token', token);
+‎      showDashboard();
+‎      loadTickets();
+‎      loadPaymentSettings();
+‎      updateStats();
+‎    } else {
+‎      alert(json.error || "Login failed");
+‎    }
+‎  });
+‎
+‎  logoutBtn.addEventListener('click', ()=>{
+‎    token = null;
+‎    localStorage.removeItem('elite_token');
+‎    showLogin();
+‎  });
+‎
+‎  // TICKETS
+‎  async function loadTickets(){
+‎    ticketList.innerHTML = "Loading...";
+‎    const res = await fetch('/api/tickets');
+‎    const list = await res.json();
+‎    if(!Array.isArray(list)) { ticketList.innerHTML = "Error loading tickets"; return; }
+‎    const html = list.map(t => `
+‎      <div style="border:1px solid #e6eef7;padding:10px;margin-bottom:8px;border-radius:8px;display:flex;justify-content:space-between;align-items:center">
+‎        <div>
+‎          <strong>${t.tier}</strong> — $${t.price.toLocaleString()} <br/>
+‎          <small>${t.description || ''}</small><br/>
+‎          <small>Available: ${t.available}</small>
+‎  
+‎
+‎Countdown/
+‎
+‎const eventDate = new Date("2026-05-30T20:00:00Z").getTime();
+‎const timer = document.getElementById("timer");
+‎
+‎setInterval(() => {
+‎  const now = new Date().getTime();
+‎  const distance = eventDate - now;
+‎  if (distance < 0) {
+‎    timer.innerHTML = "Kick-Off Time!";
+‎    return;
+‎  }
+‎  const days = Math.floor(distance / (1000 * 60 * 60 * 24));
+‎  const hours = Math.floor((distance % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+‎  const mins = Math.floor((distance % (1000 * 60 * 60)) / (1000 * 60));
+‎  timer.innerHTML = `${days} d ${hours} h ${mins} m`;
+‎}, 60000);
+‎
+‎
+‎
